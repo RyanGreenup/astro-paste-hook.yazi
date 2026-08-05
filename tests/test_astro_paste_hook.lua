@@ -290,7 +290,7 @@ test("the move subscription defers work to the async context", function()
 	eq(#H.emits, 1, "it emits a plugin call instead")
 	eq(H.emits[1].cmd, "plugin", "emitted command")
 	eq(H.emits[1].args[1], "astro-paste-hook", "emitted plugin name")
-	eq(H.emits[1].args[2], "paste", "emitted action")
+	eq(H.emits[1].args[2], "observe-paste", "emitted action is an observation, not a command")
 end)
 
 test("the @yank subscription ignores copies and reacts to cuts", function()
@@ -315,7 +315,7 @@ test("the @yank subscription ignores copies and reacts to cuts", function()
 
 	H.subs["@yank"]({})
 	eq(#H.emits, 1, "a cut triggers the hook")
-	eq(H.emits[1].args[2], "cut", "emitted action is cut")
+	eq(H.emits[1].args[2], "observe-cut", "emitted action is an observation, not a command")
 	eq(H.stats, 0, "the sync DDS callback performs no filesystem work")
 end)
 
@@ -333,6 +333,84 @@ test("entry() runs the real command before doing any of its own work", function(
 	plugin.entry(nil, { args = { "cut" } })
 	eq(H.emits[1].cmd, "yank", "cut is forwarded as yank")
 	eq(H.emits[1].args.cut, true, "with --cut")
+end)
+
+-- Regression: the @yank subscription used to emit "cut", which entry() then
+-- forwarded as a fresh `yank` command, which fired @yank again, forever.
+test("REGRESSION: observing a DDS event never re-issues the command", function()
+	H.reset {
+		files = { ["/proj/astro.config.ts"] = true },
+		cwd = "/proj",
+		yanked = { cut = true, urls = { "/proj/a.md" } },
+	}
+	local plugin = H.load()
+	plugin.setup(H.state, {})
+
+	-- Feed the DDS callback's own emit straight back into entry(), which is
+	-- exactly what Yazi does, and check the loop does not re-arm.
+	H.subs["@yank"]({})
+	eq(#H.emits, 1, "the subscription emitted one plugin call")
+	local action = H.emits[1].args[2]
+
+	H.emits = {}
+	plugin.entry(nil, { args = { action } })
+
+	for _, e in ipairs(H.emits) do
+		check(e.cmd ~= "yank", "entry must not re-emit yank while observing")
+		check(e.cmd ~= "paste", "entry must not re-emit paste while observing")
+		check(e.cmd ~= "plugin", "entry must not re-emit itself while observing")
+	end
+	eq(#H.emits, 0, "observing emits no commands at all")
+end)
+
+test("REGRESSION: the move subscription does not re-issue paste", function()
+	H.reset { files = { ["/proj/astro.config.ts"] = true }, cwd = "/proj" }
+	local plugin = H.load()
+	plugin.setup(H.state, {})
+
+	H.subs["move"]({})
+	local action = H.emits[1].args[2]
+
+	H.emits = {}
+	plugin.entry(nil, { args = { action } })
+	eq(#H.emits, 0, "observing a move emits no further commands")
+end)
+
+test("observed events still reach the callback under their plain name", function()
+	H.reset { files = { ["/proj/astro.config.ts"] = true }, cwd = "/proj" }
+	local plugin = H.load()
+
+	local actions = {}
+	plugin.setup(H.state, {
+		dedup = 0,
+		on_astro = function(ev)
+			actions[#actions + 1] = ev.action
+		end,
+	})
+
+	plugin.entry(nil, { args = { "observe-cut" } })
+	plugin.entry(nil, { args = { "observe-paste" } })
+	eq(table.concat(actions, ","), "cut,paste", "the observe- prefix is stripped for the callback")
+end)
+
+test("a cut-paste seen by both the wrapper and the move event fires once", function()
+	H.reset { files = { ["/proj/astro.config.ts"] = true }, cwd = "/proj" }
+	local plugin = H.load()
+
+	local fired = 0
+	plugin.setup(H.state, {
+		on_astro = function()
+			fired = fired + 1
+		end,
+	})
+
+	plugin.check("paste") -- keymap wrapper
+	plugin.check("paste") -- the move event for the same operation
+	eq(fired, 1, "duplicate notifications are collapsed")
+
+	H.clock = H.clock + 60
+	plugin.check("paste")
+	eq(fired, 2, "a genuinely later paste still fires")
 end)
 
 test("a throwing user callback does not break the plugin", function()

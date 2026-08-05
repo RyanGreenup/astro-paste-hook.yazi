@@ -23,7 +23,14 @@ local DEFAULTS = {
 	max_depth = 32,
 	max_entries = 512,
 	notify = true,
+	dedup = 1,
 }
+
+-- An action prefixed with this is an observation of something that already
+-- happened, so the plugin must NOT re-issue the underlying command. Without
+-- this the `@yank` subscription would emit `yank`, which fires `@yank` again,
+-- and the plugin would spin forever.
+local OBSERVE = "observe-"
 
 -- === path helpers (pure, no I/O) ==========================================
 
@@ -50,17 +57,17 @@ end
 
 -- === core lookup (pure apart from the injected `io` table) =================
 
--- `io` is injected so the algorithm can be tested without Yazi:
---   io.exists(path) -> boolean      stat a candidate marker file
---   io.lookup(dir, now) -> hit, root   memo read; root is a string or false
---   io.store(chain, root, now)      memo write for every dir in `chain`
---   io.now() -> number              monotonic-ish seconds
---   io.opts                         resolved options table
+-- `env` is injected so the algorithm can be tested without Yazi:
+--   env.exists(path) -> boolean      stat a candidate marker file
+--   env.lookup(dir, now) -> hit, root   memo read; root is a string or false
+--   env.store(chain, root, now)      memo write for every dir in `chain`
+--   env.now() -> number              monotonic-ish seconds
+--   env.opts                         resolved options table
 --
 -- Returns the project root as a string, or nil when `dir` is not inside one.
-function M.find_root(dir, io)
-	local opts = io.opts
-	local now = io.now()
+function M.find_root(dir, env)
+	local opts = env.opts
+	local now = env.now()
 
 	local chain = {}
 	local cur = dir
@@ -68,7 +75,7 @@ function M.find_root(dir, io)
 	local conclusive = false
 
 	while cur do
-		local hit, cached = io.lookup(cur, now)
+		local hit, cached = env.lookup(cur, now)
 		if hit then
 			-- `cached` is the resolved root, or false for "not in a project".
 			root = cached or nil
@@ -77,7 +84,7 @@ function M.find_root(dir, io)
 		end
 
 		chain[#chain + 1] = cur
-		if io.exists(join(cur, opts.marker)) then
+		if env.exists(join(cur, opts.marker)) then
 			root = cur
 			conclusive = true
 			break
@@ -96,7 +103,7 @@ function M.find_root(dir, io)
 	end
 
 	if conclusive and #chain > 0 then
-		io.store(chain, root or false, now)
+		env.store(chain, root or false, now)
 	end
 	return root
 end
@@ -153,6 +160,16 @@ end)
 -- `setup()` actually lives. Callbacks must stay cheap.
 local fire = ya.sync(function(st, ev)
 	local opts = st.opts or DEFAULTS
+
+	-- A cut-paste is seen twice: once by the keymap wrapper and once by the
+	-- `move` event. Collapse repeats of the same action in the same project.
+	local key = ev.action .. "\0" .. ev.root
+	local now = ya.time()
+	if st.last and st.last.key == key and now - st.last.at < opts.dedup then
+		return
+	end
+	st.last = { key = key, at = now }
+
 	if opts.notify then
 		ya.notify {
 			title = "astro-paste-hook",
@@ -172,7 +189,7 @@ end)
 -- The async side: the only place that touches the filesystem.
 function M.check(action, extra)
 	local cwd = current_cwd()
-	local io = {
+	local env = {
 		opts = peek_opts(),
 		now = function()
 			return ya.time()
@@ -184,7 +201,7 @@ function M.check(action, extra)
 		store = cache_store,
 	}
 
-	local root = M.find_root(cwd, io)
+	local root = M.find_root(cwd, env)
 	if root == nil then
 		return nil
 	end
@@ -200,21 +217,27 @@ function M.check(action, extra)
 end
 
 function M.entry(_, job)
-	local action = job.args[1] or "paste"
+	local raw = job.args[1] or "paste"
+	local observing = raw:sub(1, #OBSERVE) == OBSERVE
+	local action = observing and raw:sub(#OBSERVE + 1) or raw
 
 	-- When used as a keymap wrapper, run the real command first so the plugin
-	-- never adds latency to the operation the user asked for.
-	if action == "paste" then
-		local args = {}
-		if job.args.force then
-			args.force = true
+	-- never adds latency to the operation the user asked for. When merely
+	-- observing a DDS event, the command has already run: re-issuing it here
+	-- would loop.
+	if not observing then
+		if action == "paste" then
+			local args = {}
+			if job.args.force then
+				args.force = true
+			end
+			if job.args.follow then
+				args.follow = true
+			end
+			ya.emit("paste", args)
+		elseif action == "cut" then
+			ya.emit("yank", { cut = true })
 		end
-		if job.args.follow then
-			args.follow = true
-		end
-		ya.emit("paste", args)
-	elseif action == "cut" then
-		ya.emit("yank", { cut = true })
 	end
 
 	M.check(action)
@@ -247,11 +270,11 @@ function M.setup(self, opts)
 		if not y.cut or y.count == 0 then
 			return
 		end
-		ya.emit("plugin", { "astro-paste-hook", "cut" })
+		ya.emit("plugin", { "astro-paste-hook", OBSERVE .. "cut" })
 	end)
 
 	ps.sub("move", function()
-		ya.emit("plugin", { "astro-paste-hook", "paste" })
+		ya.emit("plugin", { "astro-paste-hook", OBSERVE .. "paste" })
 	end)
 
 	return st
