@@ -1,3 +1,10 @@
 .agents
 .codemap
 .serena
+node_modules
+*.log
+.DS_Store
+
+# The built bundle is committed on purpose: the plugin shells out to it, and a
+# clone should work without a build step.
+!astro-paste-hook.yazi/bin/

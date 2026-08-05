@@ -1,0 +1,177 @@
+# astro-paste-hook.yazi
+
+Keeps [Astro Starlight](https://starlight.astro.build/) links correct when you
+move documents around in [Yazi](https://yazi-rs.github.io/).
+
+Cut and paste a page, rename it with `r`, or bulk-rename a whole directory, and
+every root-relative link pointing at it is rewritten in place. Delete one and
+you are told which pages still link to it.
+
+## How it works
+
+Yazi performs the move; the plugin repairs the links afterwards.
+
+Yazi's data distribution service reports the real source and destination of
+every file operation, so there is no need to intercept anything, and no need to
+reimplement Yazi's overwrite prompts, cross-filesystem copies or multi-select
+semantics. The plugin subscribes to `move`, `rename`, `bulk`, `delete` and
+`trash`, filters out anything that is not a document inside the Starlight
+content root, and shells out to a small bundled CLI that does the rewriting.
+
+```
+yazi moves the file
+  -> DDS event (move / rename / bulk / delete / trash)
+    -> plugin queues the paths, emits a plugin call   [sync, no I/O]
+      -> plugin resolves the project root, filters    [async]
+        -> bun astro-links relink --pairs0            [child process]
+          -> notification
+```
+
+## Requirements
+
+- Yazi 25.x or newer (the `move`, `rename` and `bulk` events).
+- [Bun](https://bun.sh/) on `PATH`, to run the bundled CLI.
+
+The bundle is committed, so a clone works without a build step.
+
+## Install
+
+```sh
+git clone <this repo> ~/.config/yazi/plugins/astro-paste-hook.yazi
+```
+
+Then in `~/.config/yazi/init.lua`:
+
+```lua
+require("astro-paste-hook"):setup()
+```
+
+## Configuration
+
+```lua
+require("astro-paste-hook"):setup {
+  -- Files that mark a project root. Checked in order, cheapest first.
+  markers = { "astro.config.ts", "astro.config.mjs", "astro.config.js", "astro.config.mts" },
+  -- Starlight content collection root, relative to the project root.
+  content = "src/content/docs",
+  -- Seconds a resolved project root stays cached.
+  ttl = 30,
+  -- How far up the tree to walk before giving up.
+  max_depth = 32,
+  -- Cached directories before the cache is flushed.
+  max_entries = 512,
+  -- Raise a notification after each repair.
+  notify = true,
+  -- Seconds within which an identical repeat of the same batch is ignored.
+  dedup = 1,
+  -- Which operations trigger a repair. delete/trash only ever report.
+  events = { move = true, rename = true, bulk = true, delete = true, trash = true },
+  -- Override the interpreter or the bundle path.
+  bun = "bun",
+  cmd = nil,
+  -- Called for every detected operation inside a project.
+  on_astro = function(ev) end,
+}
+```
+
+`marker = "astro.config.ts"` is still accepted as a single-marker shorthand.
+
+### Optional keymap
+
+The plugin works entirely through events, so no keybinding is needed. If you
+want the paste itself to go through the plugin, `astro-paste-hook.yazi` also
+works as a wrapper that forwards the real command first:
+
+```toml
+[[manager.prepend_keymap]]
+on   = "p"
+run  = "plugin astro-paste-hook paste"
+desc = "Paste, updating Astro links"
+```
+
+## Performance
+
+Nothing is subscribed to `cd` or `hover`, so plain navigation never touches the
+filesystem. A single project-root walk memoises the whole ancestor chain, so
+after the first lookup every other directory under that project resolves from
+cache. Paths that are not documents inside the content root are filtered out in
+Lua, so unrelated file operations never spawn a process.
+
+The bundle starts in about 33 ms on a warm cache. Compiling it to bytecode
+(`bun build --bytecode`) cuts that to about 28 ms but adds a 3.1 MB sidecar
+file, which is not worth it: the crawl of the content root dominates the total
+time, not startup. If you have a very large docs tree and want the last few
+milliseconds, rebuild with `--compile --bytecode` and point `cmd` at the result.
+
+## The CLI
+
+The bundle is usable on its own:
+
+```sh
+bun astro-paste-hook.yazi/bin/astro-links.mjs --help
+
+# Move a page and fix the links to it.
+astro-links move guides/old.mdx start/new.mdx --project .
+
+# The move already happened; fix the links only. Pairs are alternating from/to.
+astro-links relink guides/old.mdx start/new.mdx --project .
+
+# Which pages link to a route that is going away?
+astro-links referrers /guides/old --project .
+```
+
+`--project` points at the Astro project root and appends `src/content/docs`;
+`--root` points straight at the content collection root. `--dry-run` reports
+without writing. `--porcelain` emits tab-separated records for scripting.
+
+## What gets rewritten
+
+| Form | Example |
+|---|---|
+| Inline links | `[intro](/guides/intro)` |
+| Reference definitions | `[i]: /guides/intro#top` |
+| MDX `href` and `link` attributes | `<LinkCard href="/guides/intro/" />` |
+| Starlight frontmatter `link:` | `hero.actions[].link` |
+
+Query strings, hashes and trailing slashes are preserved. Files are edited by
+splicing at source offsets rather than re-serialising, so formatting is
+untouched.
+
+Deliberately left alone: fragment-only links, external and protocol-relative
+URLs, images, MDX expression attributes (`href={dynamic}`), inline code, and
+fenced code blocks.
+
+### Batches are applied in a single pass
+
+A batch rewrites each URL at most once, which makes the awkward cases correct:
+
+- A chain (`a -> b` and `b -> c` in one bulk rename) sends a link to `/a` to
+  `/b`, not all the way to `/c`.
+- A swap (`a -> b` and `b -> a`) exchanges the two links instead of cancelling
+  itself out.
+- Nested directory moves resolve most-specific-first, so `/guides/deep` wins
+  over `/guides`.
+
+## Limitations
+
+- Only root-relative links (`/guides/intro`) are rewritten. Relative links
+  (`../intro`) are not.
+- Routes are derived from the file path, so a custom `slug:` in frontmatter is
+  not honoured.
+- In frontmatter, only keys literally named `link:` are rewritten.
+- The `base` option from `astro.config` is not applied.
+- Repairing links is not idempotent by design: running the same swap twice
+  restores the original state. The plugin deduplicates identical batches within
+  `dedup` seconds to prevent this.
+
+## Development
+
+```sh
+make build     # rebuild the bundle from cli/
+make test      # TypeScript (bun test) and Lua (luajit) suites
+make check     # tsc --noEmit
+```
+
+The Lua suite runs against a stub of Yazi's API in `tests/harness.lua`, which
+records filesystem traffic, subscriptions and child-process argv, so the
+performance contract and the command construction are both asserted directly.

@@ -1,0 +1,25 @@
+{
+  "name": "astro-links",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Move Astro Starlight docs and keep the links to them correct.",
+  "license": "MIT",
+  "scripts": {
+    "build": "bun build src/cli.ts --target=bun --minify --outfile ../astro-paste-hook.yazi/bin/astro-links.mjs",
+    "test": "bun test",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fdir": "^6.5.0",
+    "remark-frontmatter": "^5.0.0",
+    "remark-mdx": "^3.1.1",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5",
+    "unist-util-visit": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.9.0"
+  }
+}
