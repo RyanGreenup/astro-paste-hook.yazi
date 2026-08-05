@@ -54,6 +54,18 @@ ls ~/.config/yazi/plugins/astro-paste-hook.yazi/main.lua   # must exist
 bun ~/.config/yazi/plugins/astro-paste-hook.yazi/bin/astro-links.mjs --help
 ```
 
+`main.lua` must sit at the top of the plugin directory. If you see
+`.../astro-paste-hook.yazi/astro-paste-hook.yazi/main.lua`, the clone went one
+level too deep and Yazi will not load it.
+
+Then, in a Starlight project, move a page that others link to. You should get a
+notification like `Updated 4 links in 1 file`. With `YAZI_LOG=debug` the plugin
+also logs each event it handles:
+
+```
+DEBUG yazi_plugin::utils::log: "[astro-paste-hook] relink root=/path/to/project"
+```
+
 ## Configuration
 
 ```lua
@@ -141,6 +153,9 @@ without writing. `--porcelain` emits tab-separated records for scripting.
 | MDX `href` and `link` attributes | `<LinkCard href="/guides/intro/" />` |
 | Starlight frontmatter `link:` | `hero.actions[].link` |
 
+All four are verified end to end against a real Yazi session, for a cut/paste
+move, an in-place rename (`r`), and a delete.
+
 Query strings, hashes and trailing slashes are preserved. Files are edited by
 splicing at source offsets rather than re-serialising, so formatting is
 untouched.
@@ -148,6 +163,15 @@ untouched.
 Deliberately left alone: fragment-only links, external and protocol-relative
 URLs, images, MDX expression attributes (`href={dynamic}`), inline code, and
 fenced code blocks.
+
+### Deleting is reported, never rewritten
+
+`delete` and `trash` do not edit anything: there is no correct route to point a
+link at once the page is gone. Instead you get a warning naming the damage, such
+as `4 links still point to the removed page`, and the referring files are listed
+by `astro-links referrers` if you want the detail.
+
+The same applies when a document is moved *out* of the content root.
 
 ### Batches are applied in a single pass
 
