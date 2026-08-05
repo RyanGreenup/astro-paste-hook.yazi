@@ -89,7 +89,7 @@ require("astro-paste-hook"):setup {
   -- Override the interpreter or the bundle path.
   bun = "bun",
   cmd = nil,
-  -- Called for every detected operation inside a project.
+  -- Called for every detected operation inside a project. See Hooks below.
   on_astro = function(ev) end,
 }
 ```
@@ -108,6 +108,66 @@ on   = "p"
 run  = "plugin astro-paste-hook paste"
 desc = "Paste, updating Astro links"
 ```
+
+## Hooks
+
+`on_astro` is the extension point. It fires whenever the plugin decides an
+operation inside an Astro project is worth acting on, and it is the seam for
+anything the plugin does not do itself: touching a sidebar config, regenerating
+an index, kicking off a build.
+
+```lua
+require("astro-paste-hook"):setup {
+  on_astro = function(ev)
+    if ev.action == "relink" then
+      for _, move in ipairs(ev.pairs) do
+        ya.dbg(("astro: %s -> %s"):format(move.from, move.to))
+      end
+    elseif ev.action == "removed" then
+      ya.notify { title = "docs", content = ("%d page(s) removed"):format(#ev.paths) }
+    end
+  end,
+}
+```
+
+### The event
+
+Every event carries `action` and `root` (the directory holding `astro.config.*`).
+The rest depends on what happened:
+
+| `action` | Fired by | Extra fields |
+|---|---|---|
+| `relink` | `move`, `rename`, `bulk` | `content` (content root), `pairs` (list of `{from, to}` absolute paths) |
+| `removed` | `delete`, `trash` | `content`, `paths` (list of absolute paths) |
+| `cut` | the `@yank` observer, or the keymap wrapper | `cwd` |
+| `paste` | the keymap wrapper | `cwd` |
+
+`ev.digest` is the string the deduplicator keys on. It is exposed for debugging
+rather than for matching against.
+
+### Rules
+
+**It runs before the repair, not after.** The hook fires once the plugin has
+resolved the project and decided to act, but before `astro-links` is spawned. So
+`ev` describes the intent; it cannot tell you how many links were rewritten. If
+you need the outcome, run `astro-links referrers` yourself afterwards.
+
+**It runs in the sync context, so keep it cheap.** The callback executes on
+Yazi's UI thread. Table lookups, `ya.dbg`, `ya.notify` and `ya.emit` are fine;
+blocking work is not. To do something slow, emit a plugin command and do the
+work in that plugin's async entry.
+
+**Failures are contained.** The callback is wrapped in `pcall`, so an error is
+logged through `ya.err` and the link repair still proceeds.
+
+**It is deduplicated.** A cut-paste is seen twice, once by the keymap wrapper and
+once by the `move` event. Identical batches within `dedup` seconds fire the hook
+only once. Different batches always fire, even back to back.
+
+**`relink` only fires when something relevant moved.** Pairs outside the content
+root, or that are not documents, are filtered out first. Note that `ev.pairs`
+still contains the whole batch Yazi reported, including the filtered entries, so
+check the paths yourself if that matters.
 
 ## Performance
 
