@@ -7,4 +7,4 @@ node_modules
 
 # The built bundle is committed on purpose: the plugin shells out to it, and a
 # clone should work without a build step.
-!astro-paste-hook.yazi/bin/
+!bin/

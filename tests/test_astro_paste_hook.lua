@@ -6,7 +6,7 @@ local here = arg[0]:match("^(.*)/[^/]+$") or "."
 package.path = here .. "/?.lua;" .. package.path
 
 local H = require("harness")
-H.plugin_path = here .. "/../astro-paste-hook.yazi/main.lua"
+H.plugin_path = here .. "/../main.lua"
 
 -- === tiny assertion framework =============================================
 

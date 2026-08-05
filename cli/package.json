@@ -6,7 +6,7 @@
   "description": "Move Astro Starlight docs and keep the links to them correct.",
   "license": "MIT",
   "scripts": {
-    "build": "bun build src/cli.ts --target=bun --minify --outfile ../astro-paste-hook.yazi/bin/astro-links.mjs",
+    "build": "bun build src/cli.ts --target=bun --minify --outfile ../bin/astro-links.mjs",
     "test": "bun test",
     "check-types": "tsc --noEmit"
   },

@@ -19,4 +19,4 @@ check:
 	cd cli && bunx tsc --noEmit
 
 clean:
-	rm -rf cli/node_modules astro-paste-hook.yazi/bin
+	rm -rf cli/node_modules bin

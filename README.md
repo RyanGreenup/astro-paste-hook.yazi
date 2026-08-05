@@ -37,13 +37,21 @@ The bundle is committed, so a clone works without a build step.
 ## Install
 
 ```sh
-git clone <this repo> ~/.config/yazi/plugins/astro-paste-hook.yazi
+git clone https://github.com/RyanGreenup/astro-paste-hook.yazi \
+  ~/.config/yazi/plugins/astro-paste-hook.yazi
 ```
 
 Then in `~/.config/yazi/init.lua`:
 
 ```lua
 require("astro-paste-hook"):setup()
+```
+
+Check it loaded:
+
+```sh
+ls ~/.config/yazi/plugins/astro-paste-hook.yazi/main.lua   # must exist
+bun ~/.config/yazi/plugins/astro-paste-hook.yazi/bin/astro-links.mjs --help
 ```
 
 ## Configuration
@@ -108,7 +116,7 @@ milliseconds, rebuild with `--compile --bytecode` and point `cmd` at the result.
 The bundle is usable on its own:
 
 ```sh
-bun astro-paste-hook.yazi/bin/astro-links.mjs --help
+bun bin/astro-links.mjs --help
 
 # Move a page and fix the links to it.
 astro-links move guides/old.mdx start/new.mdx --project .
@@ -166,8 +174,18 @@ A batch rewrites each URL at most once, which makes the awkward cases correct:
 
 ## Development
 
+The repository root *is* the plugin, which is what lets it be cloned straight
+into `~/.config/yazi/plugins/astro-paste-hook.yazi`:
+
+```
+main.lua              the plugin Yazi loads
+bin/astro-links.mjs   the committed bundle, built from cli/
+cli/                  TypeScript source for the bundle
+tests/                Lua suite and the Yazi API stub
+```
+
 ```sh
-make build     # rebuild the bundle from cli/
+make build     # rebuild bin/astro-links.mjs from cli/
 make test      # TypeScript (bun test) and Lua (luajit) suites
 make check     # tsc --noEmit
 ```
